@@ -1,0 +1,440 @@
+% Compile beside the figures with Tectonic (or XeLaTeX).
+\documentclass[11pt,letterpaper,twocolumn]{article}
+\usepackage[top=.68in,bottom=.68in,left=.72in,right=.72in,footskip=.31in]{geometry}
+\usepackage{graphicx,booktabs,array,tabularx,amsmath,iftex,multicol}
+\ifPDFTeX\usepackage{mathptmx}\else
+  \usepackage{fontspec}
+  \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{Latin Modern Roman}}
+\fi
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdfauthor={Daniel Rodriguez},pdftitle={Agentic AI for Vehicle Recommendations}}
+\urlstyle{same}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\setlength{\columnsep}{.24in}
+\setlength{\parindent}{1em}
+\setlength{\emergencystretch}{1.5em}
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\intextsep}{11pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{5pt}
+\setlength{\belowcaptionskip}{5pt}
+\renewcommand{\topfraction}{.88}
+\renewcommand{\dbltopfraction}{.88}
+\renewcommand{\textfraction}{.1}
+\linespread{.98}
+\raggedbottom
+
+\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{0pt}
+  {-1.8ex plus -.4ex minus -.2ex}{.7ex plus .2ex}
+  {\normalfont\large\bfseries\raggedright}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{0pt}
+  {-1.35ex plus -.3ex minus -.1ex}{.45ex}
+  {\normalfont\normalsize\itshape\raggedright}}
+\renewcommand{\@seccntformat}[1]{\csname the#1\endcsname.\enspace}
+\long\def\@makecaption#1#2{%
+  \vskip\abovecaptionskip
+  {\small\raggedright\noindent\textbf{#1.}\enspace #2\par}%
+  \vskip\belowcaptionskip}
+\makeatother
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\tabnote}[1]{\par\smallskip\noindent{\footnotesize #1\par}}
+\newcommand{\tool}[1]{\texttt{\small #1}}
+\newcommand{\repo}{https://github.com/danielrdgez/DataScience_Capstone_Cars}
+
+\begin{document}
+\twocolumn[{
+\begin{minipage}{\textwidth}
+\centering
+{\fontsize{25}{29}\selectfont Agentic AI for Vehicle Recommendations\par}
+\vspace{9pt}
+{\large Daniel Rodriguez\par}
+\vspace{4pt}
+Florida International University \quad|\quad IDC 6940, Capstone in Data Science\par
+{\small Professor Ananda M. Mondal, instructor \quad|\quad
+        Professor Olaoluwa Adigun, mentor\par}
+\vspace{16pt}
+\end{minipage}
+}]
+
+\noindent\textbf{Abstract.}\enspace
+This capstone develops a vehicle recommendation system that combines deterministic catalog search with tool-based retrieval-augmented generation (RAG). The historical listing snapshot contains 2,792,998 advertisements aligned to VIN-decoder records. On 550,540 held-out VINs, the selected CatBoost model achieved a mean absolute error of \$1,420, compared with \$2,376 for multiple linear regression. Error was larger in higher asking-price bands. A separate discovery pipeline groups model and trim profiles and retrieves alternatives by direct specification distance. The agent filters observed listings against buyer requirements and uses price estimates, specifications, safety records, and opinion evidence to produce a cited shortlist. In an archived performance-SUV search, two eligible BMWs tied at 567 horsepower. The agent recommended the lower-priced X5 M and disclosed its reported accident and limited safety evidence. A separate saved follow-up illustrates how a lower budget changes the eligible vehicles and the recommendation. The recorded turns test application behavior in specific cases. Buyer usefulness remains unmeasured.
+
+\smallskip
+{\raggedright\noindent\textit{Index terms.} Vehicle recommendation, retrieval-augmented generation, asking-price prediction, specification similarity, SHAP.\par}
+
+\section{Introduction}\label{sec:intro}
+A vehicle buyer must decide which advertisements meet practical requirements and which compromises are acceptable. Asking price and seating capacity can be checked directly. Comparing the price with similar historical offers requires an estimate conditioned on mileage, model, and equipment. Comparing safety evidence requires the tested variant or the applicability of a recall. The sources answer these questions at different levels, from a seller's advertisement to an entire vehicle family.
+
+The project asks three questions. How well do listing, specification, and external features estimate asking price for unseen VINs within represented vehicle strata? Can a buyer retrieve nearby vehicle profiles by observed specifications when available fields differ across vehicles? Can a language model combine those results with source records, respect the buyer's constraints, and give reasons that a reader can trace to each proposed vehicle?
+
+Resale price forecasting depends on the estimator and information available about each vehicle \cite{lessmann}. This project uses advertised prices as a historical benchmark and treats a completed purchase as a separate outcome. RAG supplies retrieved evidence at generation time \cite{lewis}. Interactive recommendation research also uses language models to orchestrate specialized search and ranking tools \cite{huang}. In this implementation the language model selects local tools, compares their results, and explains the final ranking. Python defines eligibility, computes model and similarity results, and verifies the structured answer before display.
+
+\section{Data sources}\label{sec:data}
+Ananay Mital's US Used Cars dataset supplies three million US advertisements, covering both new and used vehicles \cite{kaggle}. The listing date ranges from November 3, 2010 to September 13, 2020. The modeled target is the recorded asking price in US dollars. The dataset gives no completed-sale price or verified timestamp for the price observation. Recorded mileage and fuel-economy units are unverified.
+
+\begin{table}[b]
+\caption{Selected Parquet snapshot}\label{tab:sources}
+\small\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}Lrr@{}}
+\toprule
+Source and row grain & Rows & Fields\\
+\midrule
+Listing advertisement & 2,792,998 & 59\\
+vPIC by listing VIN & 2,792,998 & 133\\
+Complaint query/record & 1,390,528 & 17\\
+Recall query/record & 26,993 & 20\\
+Safety query/tested variant & 8,144 & 35\\
+YouTube top-level comment & 1,981,686 & 12\\
+\bottomrule
+\end{tabularx}
+\tabnote{Source \cite{dictionary}. vPIC includes 93 null placeholders. DougScore is exported separately.}
+\end{table}
+
+The collector loads the listing CSV into SQLite and decodes vehicle identification numbers (VINs) with the September 2026 NHTSA vPIC database restored in SQL Server \cite{vpic}. It queries the NHTSA complaints, recalls, and safety APIs by model year, make, and model, then uses the returned safety ID to retain each tested variant \cite{nhtsa}. Complaints capture reports submitted to the agency. Recalls identify campaigns and describe the defect, hazard, and remedy. Crash-test stars and rollover results describe tested configurations. The YouTube Data API supplies text, video identifiers, dates, and engagement for top-level comments from selected automotive review playlists \cite{youtube}. The 1,981,686 imported comments span 4,224 videos. DougScore supplies published expert ratings on a 1--10 scale \cite{dougscore}.
+
+The exporter coerces numeric and date values, expands complaint and recall JSON, and pivots safety fields by query and variant. A left alignment on lowercase \texttt{vin} retains 2,792,905 matching vPIC records and inserts 93 null records. The match key is the listing VIN column. The capitalized \texttt{VIN} is decoder output. The four decoded cohort fields \texttt{ModelYear}, \texttt{Make}, \texttt{Model}, and \texttt{Trim} stay separate. Family-level sources are normalized and aggregated before their many-to-one join with the listings. YouTube features join by decoded make. DougScore matches year, make, and model first. Its fallback requires five distinct reviewed models and weights each model mean equally. The export includes 302 year/make/model matches and 22 supported make averages \cite{dictionary,project}.
+
+Aggregating before the join prevents a vehicle with several campaigns or tested variants from appearing multiple times in the price fit. Each eligible VIN still contributes its own asking price, while VINs from the same make can share all of their YouTube predictors. As a result, a large listing sample gives many price observations but fewer independent observations of make-level opinion. The collection dates matter too. A 2026 opinion summary can help describe how a make is discussed today in the saved material. It may include opinions posted years after the advertisement, so the price evaluation is retrospective.
+
+\section{Exploratory data analysis}\label{sec:eda}
+\subsection{Cohort review and filtering}
+The EDA examined distributions and missingness, then compared each listing's price and mileage with medians for the decoded year/make/model/trim cohort. The saved review distinguished new and used listings and measured support before screening extremes. The outlier review required at least five valid values for its threefold checks. For a zero mileage median it used the upper quartile plus three interquartile ranges. Incomplete cohorts remained unscored, and a large deviation was a candidate for inspection \cite{project}.
+
+The exporter applies a separate policy to VINs in the review file. It excludes a listed VIN when price exceeds twice its cohort median or is at most 75\% of that median, or when mileage exceeds twenty times its cohort median. From the original export, 144,387 rows were removed for missing mileage and 62,614 more were removed by the reviewed-VIN pass. A later correction removed a recorded mileage of 99,999,988 and reduced the saved export to 2,792,998 rows. The model loader applies six manual VIN exclusions. On the corrected export it omits five additional rows because the sixth VIN is the mileage correction. The selected price checkpoints separately record 2,792,993 loaded rows under their original source identities. The saved error estimates are conditional on the eligibility rules, including the price-informed filtering \cite{dictionary,project}.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.485\textwidth]{price_hist.png}\hfill
+\includegraphics[width=.485\textwidth]{mileage_hist.png}
+\caption{Full-population EDA histograms for asking price (left) and recorded mileage (right). The $\ln(1+x)$ transformation retains zero mileage and compresses the upper tails. Source \protect\path{outputs/slide13_update/charts/}.}\label{fig:eda}
+\end{figure*}
+
+\subsection{Distributions and missingness}
+The median asking price was \$25,998, with quartiles of \$17,991 and \$37,608 and a maximum of \$3,299,995. Recorded mileage had a median of 10,325 and an upper quartile of 44,497. A quarter of advertisements reported six units or fewer, which is consistent with the inclusion of new vehicles. After correcting the erroneous value, the maximum was 1,225,238. Log transformation changed price skewness from 14.11 to $-0.57$ and mileage skewness from 1.87 to $-0.18$ in the saved EDA output (Fig.~\ref{fig:eda}). The price pipeline uses $\ln(1+\text{mileage})$ as a predictor and fits $\ln(\text{price})$ for positive prices. It scores predictions after converting back to dollars.
+
+Accident history was missing in 44.6\% of listings and owner count in 47.4\%. These gaps have different consequences in modeling and retrieval. A fitted model can impute a missing numerical value and retain a missingness flag. A buyer's requirement for a clean reported history requires explicit seller disclosures. Similarly, the absence of a tested rating or saved report leaves an evidence gap. The data have no fleet-exposure denominator for federal complaint or recall counts.
+
+\section{Multicollinearity}\label{sec:multi}
+\subsection{Design diagnostics}
+The historical audit sampled 30,000 fitting rows from an earlier 177-predictor Full design. Pairwise Pearson and Spearman correlations used jointly observed values and required at least 100 pairs. The audit also compared missingness patterns and categorical associations. An absolute correlation of 0.90 triggered review. The variance inflation factor $\mathrm{VIF}_j=1/(1-R_j^2)$ measures how well the other design columns reproduce column $j$ in an auxiliary linear fit. Values of 5 and 10 were review thresholds. Singular-value diagnostics exposed dependencies involving multiple fields that pairwise screening could miss \cite{project}.
+
+\begin{table}[!htb]
+\caption{Selected fit-only redundancy results}\label{tab:vif}
+\small\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}Lrr@{}}
+\toprule
+Observed pair & $n$ & Pearson $r$\\
+\midrule
+Front/rear wheel size & 11,754 & 0.99989\\
+City/highway fuel economy & 25,171 & 0.94369\\
+\midrule
+Design column & \multicolumn{2}{r}{VIF}\\
+\midrule
+Front wheel size & \multicolumn{2}{r}{4,898.74}\\
+Rear wheel size & \multicolumn{2}{r}{4,897.36}\\
+\bottomrule
+\end{tabularx}
+\tabnote{Sources \path{strong_numeric_pairs.csv} and \path{full_numeric_vif.csv}, multicollinearity run \path{20261028T020827206815Z}. Correlations use complete pairs. VIF uses the preprocessed numerical design.}
+\end{table}
+
+Wheel size had nearly identical observed values and missingness for the front and rear fields (Table~\ref{tab:vif}). City and highway economy shared the same missingness pattern. The historical Full numerical design had rank 146 across 205 varying columns, including generated missingness indicators. Make-level text features also repeated across VINs. Some correlations of magnitude one occurred where a sentiment aspect was supported for only a few makes. Listing counts overstate independent variation in such features.
+
+\subsection{Selected predictors}
+The selected price design keeps front wheel size and city fuel economy, which retain one measurement from each highly overlapping pair. The YouTube block uses 40 predictors covering topic shares, semantic coordinates, sentiment, and support. It leaves out overlapping confidence diagnostics and substitutes log-transformed overall opinion and video counts for their raw counts. The expert block keeps eight ratings plus the match level and number of contributing models. Coverage fields preserve whether an aggregate came from a direct match or fallback \cite{dictionary}. The saved rank and VIF results describe the earlier design. Correlated fields can still split attribution among substitutes, even when predictive error is low.
+
+\section{Principal component analysis}\label{sec:pca}
+\subsection{Historical spectrum}
+PCA rotates standardized measurements into orthogonal directions ordered by explained variance. It uses the covariance structure of the inputs, independent of the price target \cite{pca}. The exploratory run fit medians, scale parameters, and components on 1,720,358 development VINs under an unseen-family split. It excluded identifiers, targets, categorical inputs, and binary flags from the rotation. Among 88 numerical measurements, the first component explained 14.55\% of variance and loaded heavily on make-level YouTube topic shares. The scree elbow candidate had ten components and 58.08\% cumulative variance. The first solution strictly above 85\% retained 31 components and 85.40\% variance (Fig.~\ref{fig:pca}).
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\columnwidth]{pca_variance.pdf}
+\caption{Saved exploratory PCA spectrum and the selected Full PCR spectrum. The curves use different inputs and fitting populations. Sources \protect\path{spectrum.csv} (run \protect\path{20261024T151259780542Z}) and the Full PCR \protect\path{pca_summary.json}.}\label{fig:pca}
+\end{figure}
+
+\subsection{Principal component regression}
+Full PCR used the same VIN split as the other price models and estimated a separate PCA transformation. It median-imputed measurements, removed constant columns from the rotation, standardized the remaining fields, and retained 31 unwhitened components from 87 nonconstant measurements. Binary flags, numerical missingness indicators, and one-hot categories bypassed the rotation and entered the regression. The refitted components captured 86.78\% of numerical variance. Test MAE was \$2,684, about \$309 higher than the unrotated Full linear regression. High retained variance supported dimensionality reduction, while the held-out error favored keeping the original predictor representation for the agent's linear estimate.
+
+\begin{table*}[t]
+\caption{Price-model performance on the common VIN split}\label{tab:price}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\toprule
+Estimator & Inputs & Val. MAE (\$) & Test MAE (\$) & Test RMSE (\$) & Test $R^2$ & Test WAPE\\
+\midrule
+CatBoost & Full & 1,453 & 1,420 & 2,859 & .9726 & 4.83\%\\
+LightGBM & Full & 1,486 & 1,444 & 2,969 & .9704 & 4.91\%\\
+XGBoost & Enhanced & 1,699 & 1,693 & 3,018 & .9694 & 5.75\%\\
+Multiple linear regression & Full & 2,392 & 2,376 & 4,054 & .9449 & 8.07\%\\
+Ridge & Full & 2,437 & 2,416 & 4,181 & .9413 & 8.21\%\\
+PCR & Full & 2,702 & 2,684 & 4,470 & .9330 & 9.12\%\\
+Elastic Net & Full & 3,632 & 3,641 & 6,718 & .8486 & 12.37\%\\
+Lasso & Full & 3,788 & 3,793 & 7,001 & .8355 & 12.89\%\\
+Training median & Constant & 12,099 & 12,080 & 17,593 & $-.0385$ & 41.05\%\\
+\bottomrule
+\end{tabular*}
+\tabnote{Inputs selected per estimator by validation MAE. The selected run metrics in \path{MODEL_OUTPUT/} share the same split fingerprint and 550,540 test VINs \cite{project}. Dollar errors are rounded.}
+\end{table*}
+
+\section{Price models}\label{sec:price}
+\subsection{Feature assembly and estimators}
+Base uses 32 listing predictors such as mileage, vehicle age information, drivetrain, geography, seller attributes, and deterministic option flags. Enhanced adds 47 vPIC fields for a total of 79. Full adds 19 structured NHTSA aggregates, 40 YouTube predictors, and ten DougScore predictors, yielding 148 raw inputs. NHTSA count features use applicable complaint and recall records dated through December 31, 2020. Safety features summarize available variant results. The Full price input does not include the NHTSA narrative vectors used by the agent. A separate feature study explored those vectors under a family-held-out protocol \cite{dictionary,project}.
+
+The pipeline fits numerical medians, missingness indicators, and category vocabularies on the fitting partition. The linear workflows standardize numbers and use sparse one-hot encoding with a 20-observation frequency threshold. The comparison includes CatBoost, LightGBM, and XGBoost, along with ordinary multiple linear regression, Ridge ($L_2$), Lasso ($L_1$), Elastic Net (both penalties), and PCR. All learned estimators predict $\widehat{z}$ for $z=\ln(\text{price})$ and return $\exp(\widehat{z})$ in dollars. A training-only median is the constant benchmark. The code supports Random Forest, but the selected compatible results do not supply a completed Random Forest row.
+
+\subsection{VIN split, tuning, and refit}
+The default split keeps complete decoded year/make/model strata with at least 25 eligible VINs. It pools trims for splitting and preserves them for cohort summaries. From 2,792,993 loaded VINs, 2,761,156 met the rule across 4,242 strata. With seed 42, each stratum allocates $\lfloor n/5\rfloor$ VINs to validation and the same number to test. The remainder enters fitting. Each VIN belongs to one partition. The fit, validation, and test sizes were 1,660,076, 550,540, and 550,540, respectively.
+
+The selected boosting workflow tunes on cohort-covered samples of 200,000 fitting and 200,000 validation VINs. Early stopping tracks validation loss on log prices. Candidate settings are compared by dollar MAE, and the chosen settings are scored on the full validation partition. For Full CatBoost the selected depth was eight, learning rate was 0.05, leaf regularization was 10, and the saved iteration count was 4,886. The final estimators and preprocessing refit on 2,210,616 fit-plus-validation VINs, after which the reserved test VINs are scored. The results estimate within-stratum generalization. Shared model families across partitions and retrospective external features limit claims about transfer across families or time.
+
+\subsection{Performance and model selection}
+Table~\ref{tab:price} reports mean absolute error (MAE), root mean squared error (RMSE), coefficient of determination ($R^2$), and weighted absolute percentage error (WAPE). MAE averages the absolute USD errors. RMSE weights large misses more heavily through squaring. WAPE divides total absolute error by total observed asking price. The lowest validation MAE selected Full CatBoost (run \path{20261029T163438030880Z-full}) among the tree models and Full multiple linear regression (run \path{20261105T170959751650Z-full}) among the linear models.
+
+CatBoost's test MAE was \$1,450 with Base, \$1,435 with Enhanced, and \$1,420 with Full. The \$30 reduction from Base was 2.1\%. Adding Full's external sources as a block did not isolate the benefit of any single source. Full CatBoost's median absolute miss was \$896 and the 95th percentile was \$4,369. Its saved cohort-block bootstrap interval for aggregate MAE was \$1,340 to \$1,499. This interval summarizes test-error variability conditional on the fit and split. Individual predictions are point estimates. The two models reach the agent as separate estimates, allowing the buyer to see their agreement and different drivers.
+
+\subsection{Error by asking-price band}
+The aggregate MAE is dominated by the most common asking prices. Of the 550,540 test VINs, 496,685 (90.2\%) had asks below \$50,000. CatBoost's MAE rose from \$972 below \$25,000 to \$1,506 from \$25,000 to below \$50,000, and to \$4,022 in the \$75,000 to below \$100,000 band (Fig.~\ref{fig:pricebands}). The linear model had a higher MAE in each displayed band. The receipts require at least 100 VINs and five saved blocks for a band to count as supported. Only 155 VINs fell in the highest displayed band, from \$175,000 to below \$200,000, so its comparison rests on much less evidence than the lower-price results.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{price_band_errors.pdf}
+\caption{Test error by observed asking price for the selected Full CatBoost and Full multiple linear regression checkpoints. Counts under the bands apply to both models. Bands are \$25,000 wide and include their lower edge. The plot shows bands with at least 100 VINs and five blocks. Source \protect\path{segment_metrics.csv} in each selected run.}\label{fig:pricebands}
+\end{figure*}
+
+Dollar error and percentage error answer different questions. CatBoost's WAPE was 5.80\% below \$25,000, 4.32\% in the next band, and 4.83\% in the \$75,000 to below \$100,000 band. For that last band, the mean signed error (prediction minus ask) was $-\$1,836$, and 5\% of absolute errors exceeded about \$12,074. The average underprediction within the band follows a comparison conditioned on the observed asking price. These results cannot identify which future listing will be over- or underpredicted from its model estimate alone.
+
+The seller's new/used flag shows a similar difference in scale. CatBoost's dollar MAE was \$1,308 for 294,342 used advertisements and \$1,548 for 256,198 new ones. Their WAPEs were 5.83\% and 4.13\%, respectively. Median asks were \$19,500 and \$33,458. A larger dollar miss among new listings can therefore coexist with a smaller total error relative to their asking-price volume.
+
+\subsection{Reusing a saved checkpoint}
+The application records the estimator, feature set, run, and checkpoint identity with a delivered estimate. The model loader checks the saved schema and run metadata. After the listing correction, the source-compatibility receipt for the selected split records one removed listing outside the split and 93 decoder placeholders. The comparison verifies that retained listing and decoder values match the original inputs on their relevant keys. The inference replay separately compares prepared values and VIN-aligned dollar predictions with frozen test inputs. These steps permit compatible reuse of a historical fit after a source correction. They leave its evaluation population and metric estimates tied to the original split \cite{project}.
+
+The optional out-of-fold workflow addresses a different coverage requirement. It assigns VINs to ten outer folds within decoded year/make/model strata. To produce one fold's predictions, tuning and preprocessing use only the other folds, with a separate inner validation split for tuning. It also fits a final predictor for VINs outside the historical training population. The active recommendation policy in this report uses the two selected checkpoints and their verified test predictions. The out-of-fold workflow supplies no result for the price-model comparison in Table~\ref{tab:price}.
+
+\section{Clustering and similarity}\label{sec:discovery}
+\subsection{Profiles and exploratory groups}
+The discovery workflow builds two profile grains from the same 2,792,993 eligible VINs. Model-level profiles pool trims within decoded year, make, and model. Cohort profiles preserve trim as a fourth field and identify model-level fallbacks when trim is unavailable. The selected run contains 10,827 model and 21,226 trim-cohort profiles. Each numeric specification uses a median and each categorical specification uses a mode. The workflow reconciles listing and decoder fields, keeps audit flags for missing or conflicting values, and partitions profiles by body category before fitting. Price and safety outcomes are excluded from the specification coordinates \cite{project}.
+
+Body reconciliation determines whether a profile enters the SUV, wagon, or another specification search. A recognized listing label takes precedence when it conflicts with the decoded class. A blank listing label can fall back to vPIC. Before profile aggregation, the two sources agreed for 2,645,137 listings. The workflow used listing-only evidence in 48,427 cases and the decoder fallback in 10,559 cases. It classified 1,378 as unknown. The listing label won in 87,492 disagreements, including 22,934 listings labeled Wagon with a decoded SUV or multipurpose-vehicle class. The saved body category, source labels, and conflict indicators document why a profile enters a particular search. Source \path{prepared/body_reconciliation.csv}, run \path{20261114T204920}.
+
+The grouping run keeps all model years and trims from a make/model family in one of five folds. For comparisons anchored to a vehicle, the fitted context excludes that reference family's entire fold. Development profiles determine which fields vary and how to clip, impute, scale, and encode them. Family weights give each family equal total influence on the K-means objective, reducing the effect of families represented by many configurations. The workflow evaluates feasible $K$ values from 2 to 8. For a profile, silhouette is $(b-a)/\max(a,b)$, where $a$ is the mean within-group distance and $b$ is the lowest mean distance to another group \cite{silhouette}. The winning $K$ maximizes mean silhouette on a development sample of up to 1,000 profiles.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\columnwidth]{suv_silhouette.pdf}
+\caption{Development silhouette for candidate SUV/crossover groups in the BMW X5 reference fold. Source \protect\path{checks.csv}, discovery run \protect\path{20261114T204920}, model fold 4.}\label{fig:suv}
+\end{figure}
+
+All profiles receive group labels. The 45 contexts per grain each yielded a fitted partition. Across contexts, the median selected development silhouette was 0.317 for model profiles and 0.308 for trim-cohort profiles. In the X5 reference context, the selected $K=2$ scored 0.286 (Fig.~\ref{fig:suv}). The fit used 13 fields spanning dimensions, seating, and powertrain. Assignment produced groups of 927 and 1,450 model profiles. Their observed medians were seven versus five seats and 301 versus 200 horsepower. The silhouette describes separation in the fitted space. The run used no minimum silhouette or assignment-distance threshold and did not estimate grouping stability.
+
+\subsection{Direct specification ranking}
+Peer retrieval applies the same body category, a ten-model-year window, and a different family restriction. For a numerical field $j$, it clips both values to development bounds and divides the absolute difference by the range. Categorical fields contribute 0 for a match or 1 for a mismatch. The distance is the mean of two block distances,
+\[
+ d(q,p)=\tfrac12\bigl(d_{\mathrm{size}}(q,p)
+                         + d_{\mathrm{powertrain}}(q,p)\bigr),
+\]
+where each block averages the field distances over jointly observed inputs. A pair must share at least half the selected fields in each block, with a minimum of two size fields and one powertrain field. The overlap rule requires evidence from both blocks before ranking a pair. The result keeps the closest profile per alternative family. Group membership is displayed in the reference context, while direct distance determines the default order.
+
+The saved peer audit returned five alternatives for 97 of 100 model queries and 97 of 100 trim-cohort queries. Cluster-assisted retrieval returned five for the same number of queries at each grain. On the matched text-supported subsets, term frequency--inverse document frequency (TF-IDF) and MiniLM assistance returned five for 68 of 68 model queries and 72 of 73 trim queries, the same coverage as direct retrieval on those subsets. The bundle's validation receipt passed membership, family isolation, dates, and text-vector checks. The audit did not collect judgments of peer relevance. Direct specification retrieval remains the default \cite{project}.
+
+In a query comparison, a distance of 0.020 summarizes the mean normalized differences across the observed size and powertrain fields. It has no direct conversion to horsepower or vehicle dimensions. Two pairs may share different fields and still satisfy the coverage rule, so the report of a close peer benefits from naming which specifications were compared. Profiles missing too many shared fields can receive exploratory cluster assignments after imputation and still lack enough observed evidence for a direct peer ranking.
+
+\section{AI RAG agent recommendation system}\label{sec:agent}
+\subsection{Buyer constraints and retrieval}
+The Streamlit form passes structured requirements to an OpenAI Agents SDK agent. Each submission binds the current preferences to the catalog snapshot and selected model and discovery artifacts. The language model can request a preference change, search, or inspect returned evidence through the seven functions in Table~\ref{tab:tools}. A preference change requires a supporting quote from the current buyer message and starts a new search. Earlier conversation and retrieved text provide context.
+
+Python filters the historical catalog before the model ranks candidates. An asking price must be present and at or below the budget. A seat count must meet the minimum and required equipment must be present among observed listing labels. Unverified values fail the applicable hard requirement. Ordered priorities supply retrieval cues. Performance uses advertised horsepower and passenger space uses seating. The search interleaves priority lists with available specification, price, and comparable-safety lists, deduplicates VINs, and re-fetches facts from the eligible population. The final pool is capped at 24 listing IDs. It also returns up to ten complete-cohort summaries calculated over all qualifying members of those cohorts.
+
+\begin{table*}[t]
+\caption{Tool calls available to the recommendation agent}\label{tab:tools}
+\small
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Tool & Local operation\\
+\midrule
+\tool{update\_preferences} & Validates explicit edits against the buyer's message and invalidates the prior search.\\
+\tool{search\_eligible\_catalog} & Enforces requirements and returns candidate IDs, facts, eligibility counts, and comparison lists.\\
+\tool{get\_data\_definitions} & Returns dictionary entries for field units, row grain, and scope of support.\\
+\tool{get\_specification\_peers} & Compares eligible profiles within each query's saved specification context.\\
+\tool{get\_price\_evidence} & Returns separate tree and linear estimates, prediction provenance, and verified signed contributions.\\
+\tool{get\_source\_evidence} & Retrieves tested variants, dated family records, make-level YouTube summaries, and expert match details.\\
+\tool{get\_recommendation\_evidence} & Required for the final slate. Reviews up to six listing IDs and combines prices, peers, source evidence, and comparison support.\\
+\bottomrule
+\end{tabularx}
+\tabnote{Source \path{car_app/agent.py} and \path{car_app/agent_context.py} \cite{project}.}
+\end{table*}
+
+The language model chooses calls and returns an ordered list of retrieved IDs with a reason, tradeoff, comparison, and source references for each. The application verifies candidate eligibility, distinct families, evidence review, and candidate-specific reference IDs. It also checks that the source and model identities still match. A correctable answer can receive one retry. A provider error or failed validation leaves the available deterministic results accessible. The submission allows up to ten tool calls across the run and a 120-second deadline. The checks establish listing eligibility and evidence linkage. Narrative usefulness requires evaluation with readers.
+
+\subsection{State changes and verification}
+A submitted budget is an inclusive ceiling on the observed asking price. If the buyer changes only that ceiling, the update tool checks that the new value appears in the quoted message, preserves the other requirements, and clears the old search. A request for details then requires a new search. An answer can include at most six listings from distinct decoded make/model families. The cohort summaries can provide market context for the candidates. Each summary uses the qualifying members of its own year, make, model, and trim.
+
+The application computes exclusion counts by applying the active requirements in order. When a maximum mileage is present, a null or invalid reading fails that step. A clean-history requirement calls for explicit negative reports in the accident, frame damage, salvage, and theft title fields. The agent can use exclusion counts to explain an empty search and ask whether the buyer wants to change a requirement. Only the buyer's message can authorize the edit \cite{project}.
+
+The response validator rechecks displayed VINs against the raw catalog predicates. It also requires evidence review for each selected listing and checks that references include evidence for that candidate. A comparison can cite evidence for another selected candidate. These checks confirm that the linked records exist and the VIN remains eligible. Whether those records support every sentence requires a separate review of the explanation. A saved result retains the candidate facts, source references, model and catalog identities, and telemetry needed for that review.
+
+\subsection{How each source affects the recommendation}
+\paragraph{Price and specification evidence.}
+The active policy selects two saved checkpoints by validation MAE. A unique saved test prediction can support historical model-relative price ranking. That list sorts eligible candidates using $(\widehat y-y)/\widehat y$, where $y$ is the observed asking price, with the selected tree estimate as the primary ranking signal. A positive value places the ask below that estimate. A buyer's budget still applies to $y$ itself. Other VINs can receive supplemental inference, which may include fitting vehicles. The evidence tool labels the origin and returns both estimates separately. A specification distance can support a comparison of vehicle configurations and a shared group adds descriptive context. In the combined agent tool, peer comparisons are scoped to the retrieved eligible pool. The separate discovery explorer can search broader catalog profiles.
+
+\paragraph{Crash tests and federal narratives.}
+Crash-test results retain the tested variant's description and ratings. Overall and frontal ranking requires a reference with a compatible rating era, body class, and supported curb weights within 250 pounds. Other available variant results can be shown descriptively. NHTSA complaints and campaign records are retrieved by normalized model year, make, and model. The historical text period ends December 31, 2020. The selected discovery bundle's later period uses a November 14, 2026 cutoff, with September 23, 2026 as its newest retained record. Both periods depend on the saved source coverage.
+
+NHTSA text processing splits usable records into complaint, recall defect, hazard, and remedy channels. Each period and fold fits separate representations. The lexical path uses development-fitted TF-IDF on words and word pairs, then truncated singular value decomposition with up to 64 dimensions. The semantic path uses \path{all-MiniLM-L6-v2}, with normalized chunk embeddings averaged by token count to represent one document. Channel-specific K-means produces shares of a family's documents assigned to each theme. The method permits outlying documents to remain unassigned. A family requires at least 20 usable complaint documents or one usable document in a recall channel for that channel's summary.
+
+The evidence tool supplies named component counts and shares, largest supported theme shares, and up to two dated source examples with record or campaign IDs. Group numbers are local to the period, channel, fold, and representation. The excerpts identify concerns a buyer can investigate. Campaign applicability and repair status require VIN-specific verification, and counts do not measure failure rates. Structured variant ratings, narrative themes, and seller-reported damage are separate inputs to the final safety discussion.
+
+\paragraph{YouTube and expert context.}
+The selected YouTube export aggregates review comments through October 1, 2026. The text pipeline splits comments into clauses, excludes explicit price mentions, and masks make names for semantic encoding. It averages within videos and gives videos equal weight, limiting the influence of the most commented-on reviews. Topic support requires 20 eligible comments across five videos. Sentiment support requires 20 resolved opinions across five opinion-bearing videos per group. Overall sentiment meets that rule for 73 of 83 makes. Reliability is supported for 16 makes and performance for none. The Full price model uses eight semantic coordinates among its 40 YouTube inputs. In the recommendation, the agent retrieves named measures and their support. The combined call keeps a compact overall sentiment summary. Missing support remains unknown, and comment sentiment describes discussion about a make.
+
+DougScore can add a matched year/make/model score or a supported make average. The retrieved evidence includes the match type, coverage, and contributing model count. These ratings can explain an expert's assessment of attributes such as comfort or handling. Make fallback gives broader context for an unmatched candidate. The design does not assign fixed suitability weights to reviews, comments, or recall counts. Their influence depends on the buyer's priorities and the scope of each record.
+
+\subsection{Verifying local price explanations}
+The price evidence distinguishes global feature importance from a vehicle-specific contribution. CatBoost's native TreeSHAP decomposes $\widehat z$ into an expected log prediction and signed terms $\phi_j$ \cite{treeshap}. Linear regression uses a reference vector $\bar{x}$ from the mean encoded values of a frozen training sample. A linear term measures how far the candidate's encoded value lies from the reference, weighted by the fitted coefficient:
+\[
+ b_{\mathrm{lin}}=\beta_0+\sum_j\beta_j\bar{x}_j,\qquad
+ c_j=\beta_j(x_j-\bar{x}_j).
+\]
+Both methods satisfy $\widehat z=b+\sum_j c_j$, with $c_j=\phi_j$ for the tree. The code checks additivity to $10^{-5}$ on the log scale and verifies that exponentiation reproduces the delivered USD estimate within the configured numerical tolerance. It returns the four largest terms by absolute magnitude and the sum of the rest. These terms explain the model's prediction. Correlated features and make-level measures restrict causal interpretation.
+
+\subsection{Archived performance-SUV recommendation}
+The buyer requested an SUV or crossover with a maximum asking price of \$50,000, recorded mileage of at most 50,000, and at least four seats. Performance ranked first and safety second. The GPT-6 Luna receipt shows three provider requests and two tools. First, \tool{search\_eligible\_catalog} found 915,814 qualifying listings and returned 24 listing candidates plus ten cohort summaries. Next, \tool{get\_recommendation\_evidence} reviewed the six listings in Table~\ref{tab:case}. The turn took 91.2 seconds and recorded no application validation errors.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\columnwidth]{suv_retrieval_counts.pdf}
+\caption{Cumulative listing counts after each hard filter in the archived \$50,000 SUV search. From the last bar, the search retrieved 24 listing candidates. The agent reviewed six and included all six in its response. Source \protect\path{price_discovery_verified_20261105.json}.}\label{fig:retrieval}
+\end{figure}
+
+The exclusion counts describe this order of operations (Fig.~\ref{fig:retrieval}). After the budget, mileage, and seating checks, 1,768,109 listings remained. The SUV/crossover label removed 852,295 of that remainder. A listing could fail multiple requirements, so the change at each step gives the number removed at that step only. The archived search returned ten entries in its model-relative price list and no standalone specification or comparable-safety entries. The combined review could still return profile and narrative evidence for the six reviewed listings.
+
+\begin{table*}[t]
+\caption{Ranked output from the archived performance-SUV search}\label{tab:case}
+\small
+\begin{tabularx}{\textwidth}{@{}rLrrrr@{}}
+\toprule
+Rank & Listed vehicle & Asking price & Mileage$^a$ & hp & Accident$^b$\\
+\midrule
+1 & 2015 BMW X5 M & \$44,994 & 43,939 & 567 & Yes\\
+2 & 2016 Mercedes-Benz GLE 63 AMG & \$48,998 & 38,398 & 550 & No\\
+3 & 2015 BMW X6 M & \$47,995 & 46,000 & 567 & No\\
+4 & 2014 Porsche Cayenne Turbo & \$48,995 & 49,808 & 550 & Yes\\
+5 & 2015 Mercedes-Benz GL63 AMG & \$44,995 & 48,471 & 550 & Yes\\
+6 & 2013 Land Rover Range Rover Supercharged & \$39,990 & 43,929 & 510 & No\\
+\bottomrule
+\end{tabularx}
+\tabnote{$^a$Recorded source units. $^b$Seller disclosure. Source \path{MODEL_OUTPUT/agent_smoke/price_discovery_verified_20261105.json}.}
+\end{table*}
+
+The X5 M and the X6 M tied for the highest advertised horsepower in the retrieved pool. The X5 M was \$3,001 cheaper and met the budget, mileage, and seating constraints. The GLE 63 AMG had 17 fewer horsepower, lower recorded mileage, and no seller-reported accident. The X5 M had a seller-reported accident and no comparable tested safety rating. Recall campaign 14V650000, dated October 17, 2014, concerned a rear seat belt attachment on certain 2015 X5s with optional rear comfort seats. The retrieved record established the family and equipment scope. Applicability to the listed VIN and repair completion remained unknown.
+
+The family evidence included four usable remedy narratives assigned to one MiniLM theme. BMW's overall video-balanced net sentiment was $-0.037$ across 11,963 opinions and 1,203 videos, and DougScore used a make average spanning 16 BMW models. These measurements gave family- and make-level context for the X5 M's comparison. The X5 M's stated lead rested on its measured performance proxy and observed price. A separate replay with the selected discovery bundle found the 2016 BMW X6 model profile at distance 0.020 in the same SUV group. The profile pools trims. The 2015 X6 M in the shortlist is an individual listing.
+
+The search and combined review took 44.4 and 21.3 seconds in this turn. Together they accounted for 65.8 of the 91.2 elapsed seconds. That breakdown measures two tool calls in one archived submission. It leaves about 25.4 seconds outside the timed tool events, which the receipt does not allocate to individual provider or application operations.
+
+\begin{table*}[t]
+\caption{Verified signed terms for the recommended BMW X5 M}\label{tab:terms}
+\small\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\textwidth}{@{}LrLr@{}}
+\toprule
+CatBoost term & Log USD & Linear term & Log USD\\
+\midrule
+Expected log prediction & 10.1294 & Reference log prediction & 10.1685\\
+Horsepower & $+0.4921$ & BMW make indicator & $+0.9731$\\
+Year & $-0.1373$ & YouTube video count & $-0.7818$\\
+Model name & $+0.0827$ & Log overall opinion count & $+0.5616$\\
+Make name & $+0.0635$ & Semantic coordinate 5 & $+0.5347$\\
+All other terms & $+0.0504$ & All other terms & $-0.7616$\\
+\midrule
+Predicted log price & 10.6808 & Predicted log price & 10.6945\\
+\bottomrule
+\end{tabularx}
+\tabnote{Source \cite{project,slides}. Signed contributions are from the later checkpoint replay for VIN \path{5YMKT6C58F0C89562}. Terms are rounded.}
+\end{table*}
+
+\subsection{Auditing the price evidence}
+CatBoost estimated \$43,514 for the X5 M and the Full linear model estimated \$44,115. The \$44,994 ask was \$1,480 above the first estimate and \$879 above the second. The archive labels both values as supplemental estimates. The exact values also appear for this VIN in both checkpoints' test-prediction files, and both split manifests assign the VIN to test. This establishes that the corresponding test evaluation held it out. The historical tool label records how the original response presented the evidence. Table~\ref{tab:terms} documents a separate replay of the signed contributions under the current explanation path \cite{project,slides}.
+
+For this VIN, horsepower increased the CatBoost estimate on the log scale while year decreased it. The linear prediction included a positive BMW indicator and several large, offsetting YouTube terms. Because each BMW candidate can inherit the same make-level text features, the terms are conditional on the fitted representation and its reference. The direction of one term gives no estimate of what would happen to the asking price if attitudes about BMW changed.
+
+\subsection{Budget revision in a saved follow-up}
+A separate two-turn receipt tests a change to the same starting requirements. The second turn reduced the ceiling from \$50,000 to \$40,000 and kept the other hard requirements, priority order, and historical evidence period. The second turn called the preference update tool before it searched and requested evidence. It advanced the requirement revision from 1 to 2. Both turns returned six reviewed listings and recorded no validation errors (Table~\ref{tab:refinement}).
+
+\begin{table}[tb]
+\caption{Saved SUV search before and after a budget edit}\label{tab:refinement}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\columnwidth}{@{}Lrr@{}}
+\toprule
+Measure & Initial & Follow-up\\
+\midrule
+Observed price ceiling & \$50,000 & \$40,000\\
+Eligible listings & 915,814 & 781,733\\
+Retrieved listing IDs & 20 & 20\\
+Reviewed and returned & 6 & 6\\
+Top-ranked BMW X5 M & 2015 & 2013\\
+Winner's ask & \$44,994 & \$29,950\\
+Winner's horsepower & 567 & 555\\
+Seller-reported accident & Yes & No\\
+\bottomrule
+\end{tabularx}
+\tabnote{Source \path{budget_evidence_verified_20261105.json}. This is a separate two-turn receipt from the 24-candidate search.}
+\end{table}
+
+The lower ceiling reduced the eligible population by 134,081 listings (14.6\%). The previous winner exceeded the new limit by \$4,994 and dropped out. The second turn selected another X5 M with five seats, an ask of \$29,950, recorded mileage of 45,783, and 555 advertised horsepower. It tied an X6 M at the retrieved pool's horsepower maximum. The seller reported no accident, and the saved evidence had no tested safety variant for the winner. The change in VIN within the same make/model family shows why the conversation refreshes listing facts and safety evidence after a budget edit.
+
+\subsection{Evaluation and conclusions}
+Full CatBoost produced the lowest validation MAE of the tested estimators and was more accurate than the selected linear model on the reserved VINs. The evaluation applies to historical asking prices in represented strata. Price-informed exclusions and later opinion data limit extrapolation to future listings. A prospective evaluation would require chronologically ordered advertisements and predictor snapshots available at their actual observation dates. A family-held-out test would answer a separate question about transfer to models absent from fitting.
+
+Direct specification search returned five alternatives for 97\% of sampled queries at each profile grain. Cluster and text assistance matched its coverage on the examined subsets. A relevance study would require reviewers to judge pairs on a shared set of query profiles. The validation receipt establishes fold isolation and saved-vector integrity. A relevance study could additionally test whether the distances select the vehicles people regard as suitable substitutes.
+
+The archived turns show that the application can honor a revised budget and return evidence-linked alternatives while disclosing gaps in safety coverage. A larger agent evaluation could hold the eligible candidate pool fixed and compare the agent's ordering against deterministic priority order. For each buyer scenario, reviewers could independently check hard-constraint compliance, whether cited records support each material claim, and which alternatives they would consider. Scenarios with conflicting priorities, few eligible vehicles, or untested safety variants would probe important failure cases. Buyer usefulness and citation accuracy across scenarios remain open.
+
+\onecolumn
+\begin{multicols}{2}
+\begin{thebibliography}{14}
+\small
+\bibitem{lessmann}
+S. Lessmann and S. Vo{\ss}, “Car resale price forecasting: The impact of regression method, private information, and heterogeneity on forecast accuracy,” \textit{International Journal of Forecasting}, vol. 33, no. 4, pp. 864--877, 2017. \href{https://doi.org/10.1016/j.ijforecast.2017.04.003}{doi:10.1016/j.ijforecast.2017.04.003}.
+
+\bibitem{lewis}
+P. Lewis et al., “Retrieval-augmented generation for knowledge-intensive NLP tasks,” \textit{Advances in Neural Information Processing Systems}, vol. 33, pp. 9459--9474, 2020. \href{https://arxiv.org/abs/2005.11401}{arXiv:2005.11401}.
+
+\bibitem{huang}
+X. Huang, J. Lian, Y. Lei, J. Yao, D. Lian, and X. Xie, “Recommender AI agent: Integrating large language models for interactive recommendations,” 2024. \href{https://arxiv.org/abs/2308.16505}{arXiv:2308.16505v3}.
+
+\bibitem{kaggle}
+A. Mital, \textit{US Used Cars Dataset}. Kaggle, 2020. \href{https://www.kaggle.com/datasets/ananaymital/us-used-cars-dataset}{Dataset record}.
+
+\bibitem{vpic}
+National Highway Traffic Safety Administration, “vPIC standalone databases.” \href{https://vpic.nhtsa.dot.gov/Downloads}{Vehicle Product Information Catalog}. Project snapshot from September 2026.
+
+\bibitem{nhtsa}
+National Highway Traffic Safety Administration, “NHTSA datasets and APIs.” \href{https://www.nhtsa.gov/nhtsa-datasets-and-apis}{Ratings, recalls, and complaints}.
+
+\bibitem{youtube}
+Google, “CommentThreads,” YouTube Data API v3. \href{https://developers.google.com/youtube/v3/docs/commentThreads}{API reference}.
+
+\bibitem{dougscore}
+D. DeMuro, “The DougScore.” \href{https://www.dougdemuro.com/dougscore}{DougScore ratings and categories}.
+
+\bibitem{dictionary}
+D. Rodriguez, “Project data dictionary,” \textit{DataScience Capstone Cars}, 2026. \href{\repo/blob/main/DATA_DICTIONARY.md}{Dataset definitions and profiles}.
+
+\bibitem{project}
+D. Rodriguez, \textit{DataScience Capstone Cars}, 2026. \href{\repo}{Project repository}. Local run outputs accompany the project, including price metrics, discovery validation, and the archived agent receipt.
+
+\bibitem{pca}
+I. T. Jolliffe and J. Cadima, “Principal component analysis: A review and recent developments,” \textit{Philosophical Transactions of the Royal Society A}, vol. 374, no. 2065, 2016. \href{https://doi.org/10.1098/rsta.2015.0202}{doi:10.1098/rsta.2015.0202}.
+
+\bibitem{silhouette}
+P. J. Rousseeuw, “Silhouettes: A graphical aid to the interpretation and validation of cluster analysis,” \textit{Journal of Computational and Applied Mathematics}, vol. 20, pp. 53--65, 1987. \href{https://doi.org/10.1016/0377-0427(87)90125-7}{doi:10.1016/0377-0427(87)90125-7}.
+
+\bibitem{treeshap}
+S. M. Lundberg et al., “From local explanations to global understanding with explainable AI for trees,” \textit{Nature Machine Intelligence}, vol. 2, pp. 56--67, 2020. \href{https://doi.org/10.1038/s42256-019-0138-9}{doi:10.1038/s42256-019-0138-9}.
+
+\bibitem{slides}
+D. Rodriguez, \textit{Agentic AI for Vehicle Recommendations}, semester 2 final presentation, 2026. \href{https://docs.google.com/presentation/d/1xaZY0DVmId_GlL21yMm-rz1_NxCrmWIIkFD-PqVrn58/edit}{Project presentation}, slides 27--28.
+\end{thebibliography}
+\end{multicols}
+\end{document}
