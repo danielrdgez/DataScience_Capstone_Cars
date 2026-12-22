@@ -91,6 +91,15 @@ def vehicle_title(candidate):
     return " ".join(str(candidate[c]) for c in COHORT if candidate.get(c) is not None)
 
 
+def _listing_for_display(result, candidate_id):
+    candidate = result["candidates"][candidate_id]
+    if isinstance(candidate.get("price"), dict):
+        # Older results overwrote the listing price, but the original fact is still in its source reference.
+        facts = result["source_refs"].get(candidate_id + ":facts", {}).get("facts", {})
+        return {**candidate, "price": facts.get("price")}
+    return candidate
+
+
 def render_vehicle(item, candidate, rank):
     with st.container(border=True):
         st.subheader(("Best AI match: " if rank == 0 else f"{rank}. ") + vehicle_title(candidate))
@@ -119,7 +128,7 @@ def render_result(result, key, panel=None, source=None, config=None, legacy=None
         if result["answer"]["listings"]:
             with st.expander("Basic catalog search results"):
                 st.caption("These satisfy your requirements. AI selection and explanations are unavailable.")
-                rows = [result["candidates"][item["candidate_id"]] for item in result["answer"]["listings"]]
+                rows = [_listing_for_display(result, item["candidate_id"]) for item in result["answer"]["listings"]]
                 columns = [*COHORT, "price", "mileage", "body_type", "seats"]
                 st.dataframe(pd.DataFrame(rows)[columns], hide_index=True, width="stretch",
                              alt="Basic historical catalog results, without AI ordering")
@@ -131,7 +140,7 @@ def render_result(result, key, panel=None, source=None, config=None, legacy=None
         for rank, item in enumerate(selections):
             if rank == 1:
                 st.subheader("Other AI recommendations")
-            render_vehicle(item, result["candidates"][item["candidate_id"]], rank)
+            render_vehicle(item, _listing_for_display(result, item["candidate_id"]), rank)
         if selections:
             st.caption("The AI selected these vehicles from the retrieved eligible pool. Facts describe example historical listings; current availability is unknown.")
         elif result.get("eligible_listings") == 0:

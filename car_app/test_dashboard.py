@@ -1900,6 +1900,52 @@ similarity_dashboard(None, Filters())
                 activate(Path("MODEL_OUTPUT/fixture"))
             write.assert_not_called()
 
+    def test_price_ranked_listing_renders_its_advertised_price(self):
+        from types import SimpleNamespace
+        from car_app.agent import AgentAnswer, RankedCandidate, run_turn
+
+        ranking = {"predicted_price_usd": 12500, "model_relative_price": .2}
+        ranked_lists = {"specifications": [], "price": [{"vin": "a", **ranking}], "safety": []}
+        catalog = SimpleNamespace(members=pd.DataFrame({"vin": []}))
+        candidate_id = "listing:a"
+
+        async def provider(c, inputs, config):
+            c.search()
+            self.review(c)
+            return self.provider_result(AgentAnswer(message="Historical results", questions=[], cohorts=[],
+                listings=[RankedCandidate(candidate_id=candidate_id, reason="Catalog facts",
+                    tradeoff="Condition is unverified.", comparison="Fits the price priority.",
+                    source_refs=[candidate_id + ":facts", candidate_id + ":price"])]))
+
+        with patch("car_app.discovery.search_lists", return_value={"ranked_lists": ranked_lists, "warnings": []}), \
+             patch("car_app.agent_context.evidence_for", return_value=({}, [])):
+            result = run_turn(self.source, self.requirements, 1, self.categories, "Show results", [], {},
+                              catalog=catalog, provider=provider)
+        self.assertIsNone(result["telemetry"]["failure_category"])
+        candidate = result["candidates"][candidate_id]
+        script = """import streamlit as st
+from car_app.agent_ui import render_result
+render_result(st.session_state["result"], "price_rank")
+"""
+        app = AppTest.from_string(script)
+        app.session_state["result"] = result
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("$10,000 advertised" in caption.value for caption in app.caption))
+        self.assertEqual(candidate["price"], 10000)
+        self.assertEqual(candidate["price_ranking"], ranking)
+
+        legacy = {**result, "candidates": {**result["candidates"], candidate_id: {**candidate, "price": ranking}}}
+        app.session_state["result"] = legacy
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("$10,000 advertised" in caption.value for caption in app.caption))
+
+        app.session_state["result"] = {**legacy, "telemetry": {**legacy["telemetry"], "failure_category": "timeout"}}
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["price"].tolist(), [10000])
+
     def test_price_evidence_renders_without_extra_inference_or_provider_call(self):
         from car_app.agent import AgentAnswer, RankedCandidate, run_turn
 

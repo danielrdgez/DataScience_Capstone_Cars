@@ -383,7 +383,7 @@ Budget is inclusive. Custom budget and mileage caps accept values such as `18k` 
 
 **Get AI recommendations**, follow-ups, and retries call OpenAI. Root `.env` supplies `OPENAI_API_KEY` and `OPENAI_MODEL` (currently `gpt-6-luna`). Process values take precedence. On failure, the app reports AI unavailability and shows basic catalog results.
 
-The AI retrieves dictionary definitions, eligible candidates, saved specifications, price estimates, and dated source evidence. Each card explains the match, tradeoff, and comparison with the winner. **Explore supporting evidence** shows separate estimates, global importance, and per-vehicle baseline and signed contributions on the log-price scale. It also provides provenance and downloads. Enable the group-research explorer to load it. **Refine these recommendations** updates the list and form. Resubmit after a dictionary, source, or model change.
+The AI retrieves dictionary definitions, eligible candidates, saved specifications, price estimates, and dated source evidence. Each card shows the advertised listing price and explains the match, tradeoff, and comparison with the winner. **Explore supporting evidence** shows model estimates, global importance, and per-vehicle baseline and signed contributions on the log-price scale. It also provides provenance and downloads. Enable the group-research explorer to load it. **Refine these recommendations** updates the list and form. Resubmit after a dictionary, source, or model change.
 
 ```mermaid
 flowchart LR

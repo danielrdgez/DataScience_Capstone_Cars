@@ -245,7 +245,8 @@ class RecommendationContext:
                         "cluster_status", "cluster_context", "theme_group") if k in match}
                     key = self.add_ref(cid + ":" + label, {"criterion": label, "period": req["evidence_period"],
                                                             "discovery": self.artifacts["discovery"], **summary})
-                    candidate[label] = clean(summary)
+                    summary_field = "price_ranking" if label == "price" else label
+                    candidate[summary_field] = clean(summary)
                     candidate["source_refs"].append(key)
             self.listings[cid] = candidate
         # Aggregate all qualifying members of each selected complete cohort, never just the sample.
